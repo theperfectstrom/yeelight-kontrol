@@ -1,0 +1,15 @@
+# Derleme çıktıları
+*.exe
+*.apk
+*.idsig
+Android/.gradle/
+Android/.kotlin/
+Android/build/
+Android/app/build/
+Android/local.properties
+.idea/
+
+# Yerel notlar, eski yardımcı betikler ve hazır APK kopyaları
+CLAUDE.md
+outputs/
+APK/
