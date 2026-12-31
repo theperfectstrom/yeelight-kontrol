@@ -11,8 +11,8 @@ android {
         applicationId = "com.umut.yeelight"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.2.3"
+        versionCode = 12
+        versionName = "1.2.4"
     }
 
     // Bahçe Takip ile aynı anahtar (~/.android/debug.keystore); sonraki sürümler üstüne kurulabilir.

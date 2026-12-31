@@ -3,6 +3,8 @@ package com.umut.yeelight
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +45,8 @@ class BulbViewModel(app: Application) : AndroidViewModel(app) {
     // Kaydırıcılar: yalnızca en son değer gönderilir, ampulü komut yağmuruna tutmamak için.
     private val live = Channel<Pair<String, List<Any>>>(Channel.CONFLATED)
 
+    private var refreshJob: Job? = null
+
     init {
         viewModelScope.launch {
             for ((method, params) in live) {
@@ -56,13 +60,21 @@ class BulbViewModel(app: Application) : AndroidViewModel(app) {
         if (!_ui.value.needToken) refresh()
     }
 
-    fun refresh() = viewModelScope.launch {
+    /** Açılışta hem init hem ON_RESUME çağırır; süren deneme varken ikincisi başlatılmaz. */
+    fun refresh() {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch { loadState() }
+    }
+
+    private suspend fun loadState() {
         _ui.update { it.copy(connecting = !it.connected, message = null) }
         try {
             val s = Bulb.state(ctx).also { TimerNotice.sync(ctx, it.delayOff) }
             _ui.update { it.copy(connecting = false, connected = true, bulb = s, message = null) }
         } catch (e: NeedTokenException) {
             _ui.update { it.copy(connecting = false, connected = false, needToken = true) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _ui.update { it.copy(connecting = false, connected = false, message = e.message ?: "Bağlantı hatası") }
         }
@@ -139,6 +151,8 @@ class BulbViewModel(app: Application) : AndroidViewModel(app) {
         val clean = tokenHex.trim().lowercase()
         if (clean.isNotEmpty()) Store.saveToken(ctx, ByteArray(16) { clean.substring(it * 2, it * 2 + 2).toInt(16).toByte() })
         Store.saveManualIp(ctx, manualIp.trim().ifEmpty { null })
+        // Eski ayarlarla süren deneme, yeni ayarlarla yapılacak denemeyi engellemesin.
+        refreshJob?.cancel()
         Bulb.forget()
         _ui.update { it.copy(needToken = Store.token(ctx) == null, connected = false) }
         if (!_ui.value.needToken) refresh()

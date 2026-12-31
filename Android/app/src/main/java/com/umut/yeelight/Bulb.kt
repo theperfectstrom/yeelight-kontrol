@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -86,6 +87,24 @@ fun connectingText(phase: ConnectPhase?): String = when (phase) {
     null -> "Bağlanıyor…"
 }
 
+private const val KNOWN_IP_ROUNDS = 2
+private const val KNOWN_IP_RETRY_DELAY_MS = 700L
+
+/** Bilinen adresleri sırayla dener; Wi-Fi yeni uyanıyor olabileceği için kısa bir aradan sonra turu yineler. */
+internal suspend fun <T : Any> firstAnswering(
+    addresses: List<String>,
+    rounds: Int = KNOWN_IP_ROUNDS,
+    retryDelayMs: Long = KNOWN_IP_RETRY_DELAY_MS,
+    attempt: suspend (String) -> T?,
+): T? {
+    if (addresses.isEmpty()) return null
+    repeat(rounds) { round ->
+        if (round > 0) delay(retryDelayMs)
+        for (address in addresses) attempt(address)?.let { return it }
+    }
+    return null
+}
+
 /** Uygulama ve hızlı ayar kutucuğunun paylaştığı tek ampul bağlantısı. */
 object Bulb {
     private val lock = Mutex()
@@ -129,15 +148,17 @@ object Bulb {
 
     private suspend fun findDevice(context: Context): MiioDevice {
         val token = Store.token(context) ?: throw NeedTokenException()
-        val network = wifiNetwork(context)
         val candidates = listOfNotNull(Store.manualIp(context), Store.ip(context)).distinct()
-        for (ip in candidates) {
+        val known = firstAnswering(candidates) { ip ->
             _phase.value = ConnectPhase.TryingIp(ip)
-            val dev = MiioDevice(InetAddress.getByName(ip), token, network)
-            if (verify(dev)) return adopt(context, dev)
+            MiioDevice(InetAddress.getByName(ip), token, wifiNetwork(context)).takeIf { verify(it) }
         }
+        if (known != null) return adopt(context, known)
         _phase.value = ConnectPhase.Scanning
-        val found = Discovery.responders(context, network).filter { it.hostAddress !in candidates }
+        // Ağ burada okunur: Wi-Fi yukarıdaki denemeler sırasında gelmiş olabilir.
+        val network = wifiNetwork(context)
+        // Son IP de elenmez; ampul ilk denemeleri kaçırıp taramaya yanıt vermiş olabilir.
+        val found = Discovery.responders(context, network)
         android.util.Log.i("Yeelight", "found=$found network=$network")
         val match = coroutineScope {
             found.map { addr -> async(Dispatchers.IO) { MiioDevice(addr, token, network).takeIf { verify(it) } } }
